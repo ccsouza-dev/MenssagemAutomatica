@@ -45,6 +45,11 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.text.SimpleDateFormat;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -70,6 +75,7 @@ public class MainActivity extends ComponentActivity {
     private RoutineRepository repository;
     private LinearLayout contentLayout;
     private String highlightedExecutionId;
+    private boolean uiReady;
 
     private final ActivityResultLauncher<String> notificationPermissionLauncher =
         registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
@@ -80,24 +86,130 @@ public class MainActivity extends ComponentActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        repository = RoutineRepository.from(this);
-        highlightedExecutionId = getIntent().getStringExtra(EXTRA_EXECUTION_ID);
-        RoutineScheduler.scheduleAll(getApplicationContext());
-        setContentView(createContentView());
-        refreshUi();
+        uiReady = false;
+        setContentView(createLoadingView());
+        checkMandatoryUpdate();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        if (!uiReady) return;
         refreshUi();
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (!uiReady) return;
         highlightedExecutionId = intent.getStringExtra(EXTRA_EXECUTION_ID);
         refreshUi();
+    }
+
+    private View createLoadingView() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setGravity(Gravity.CENTER);
+        root.setBackgroundColor(Color.parseColor("#0F172A"));
+        root.setPadding(dp(20), dp(20), dp(20), dp(20));
+
+        TextView title = new TextView(this);
+        title.setText("Verificando atualizacao...");
+        title.setTextSize(18f);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextColor(Color.parseColor("#FFFFFF"));
+        root.addView(title);
+
+        TextView subtitle = new TextView(this);
+        subtitle.setText("Aguarde um instante.");
+        subtitle.setTextSize(14f);
+        subtitle.setTextColor(Color.parseColor("#E2E8F0"));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        params.topMargin = dp(10);
+        subtitle.setLayoutParams(params);
+        root.addView(subtitle);
+
+        return root;
+    }
+
+    private void initMainUi() {
+        repository = RoutineRepository.from(this);
+        highlightedExecutionId = getIntent().getStringExtra(EXTRA_EXECUTION_ID);
+        RoutineScheduler.scheduleAll(getApplicationContext());
+        setContentView(createContentView());
+        uiReady = true;
+        refreshUi();
+    }
+
+    private void checkMandatoryUpdate() {
+        new Thread(() -> {
+            try {
+                UpdateInfo latest = UpdateInfo.fetchLatest();
+                if (latest == null || latest.versionName == null) {
+                    runOnUiThread(this::showUpdateCheckFailedDialog);
+                    return;
+                }
+
+                String currentVersion = "0.0.0";
+                try {
+                    currentVersion = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+                } catch (Exception ignored) {
+                }
+                String current = currentVersion;
+                String currentFinal = currentVersion;
+                if (UpdateInfo.isVersionNewer(latest.versionName, current)) {
+                    runOnUiThread(() -> showUpdateRequiredDialog(latest, currentFinal));
+                    return;
+                }
+
+                runOnUiThread(this::initMainUi);
+            } catch (Exception exception) {
+                Log.w(TAG, "Update check failed", exception);
+                runOnUiThread(this::showUpdateCheckFailedDialog);
+            }
+        }).start();
+    }
+
+    private void showUpdateRequiredDialog(UpdateInfo latest, String currentVersion) {
+        String message = "Existe uma atualizacao obrigatoria disponivel.\n\n"
+            + "Versao instalada: " + currentVersion + "\n"
+            + "Versao nova: " + latest.versionName + "\n\n"
+            + "Atualize para continuar usando.";
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+            .setTitle("Atualizacao obrigatoria")
+            .setMessage(message)
+            .setCancelable(false)
+            .setPositiveButton("Baixar atualizacao", (d, which) -> {
+                Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(latest.downloadUrl));
+                startActivity(intent);
+            })
+            .setNegativeButton("Fechar app", (d, which) -> finishAffinity())
+            .create();
+
+        dialog.show();
+    }
+
+    private void showUpdateCheckFailedDialog() {
+        String message = "Nao foi possivel verificar atualizacoes agora.\n\n"
+            + "Conecte-se a internet e tente novamente.";
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+            .setTitle("Sem verificacao")
+            .setMessage(message)
+            .setCancelable(false)
+            .setPositiveButton("Tentar novamente", (d, which) -> {
+                d.dismiss();
+                setContentView(createLoadingView());
+                checkMandatoryUpdate();
+            })
+            .setNegativeButton("Fechar app", (d, which) -> finishAffinity())
+            .create();
+
+        dialog.show();
     }
 
     private View createContentView() {
@@ -117,6 +229,7 @@ public class MainActivity extends ComponentActivity {
     }
 
     private void refreshUi() {
+        if (!uiReady || contentLayout == null) return;
         contentLayout.removeAllViews();
         addHeader();
         addPreparationSection();
@@ -207,6 +320,7 @@ public class MainActivity extends ComponentActivity {
             ));
             LinearLayout actions = actionRow();
             actions.addView(actionButton("Editar rotina", 0, () -> showRoutineEditor(routine)));
+            actions.addView(actionButton("Editar grupos", 0, () -> showGroupsEditor(routine)));
             actions.addView(actionButton("Testar agora", 0, () -> createImmediateExecution(routine)));
             card.addView(actions);
             contentLayout.addView(card);
@@ -260,8 +374,8 @@ public class MainActivity extends ComponentActivity {
                     clipboard.setPrimaryClip(ClipData.newPlainText("mensagem", execution.message));
                     toast("Mensagem copiada.");
                 }));
-                actions.addView(actionButton("Abrir WhatsApp", 0, () ->
-                    AppUtils.openWhatsApp(this, execution.deliveryApp)
+                actions.addView(actionButton("Enviar no WhatsApp", 0, () ->
+                    AppUtils.openWhatsAppWithMessage(this, execution.deliveryApp, execution.message)
                 ));
             }
             card.addView(actions);
@@ -334,6 +448,66 @@ public class MainActivity extends ComponentActivity {
         LinearLayout card = card(false);
         card.addView(text(message, 15f, false, "#111827", 0));
         return card;
+    }
+
+    private void showGroupsEditor(Routine routine) {
+        ScrollView scrollView = new ScrollView(this);
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(8), dp(8), dp(8), dp(8));
+        scrollView.addView(form);
+
+        form.addView(text("Grupos do WhatsApp", 14f, true, "#111827", 0));
+        form.addView(text(
+            "Digite um grupo por linha, exatamente como voce quer visualizar na checklist do envio.",
+            13f,
+            false,
+            "#6B7280",
+            6
+        ));
+        EditText groupsInput = inputField(AppUtils.joinGroupNamesMultiline(routine.groups), true);
+        form.addView(groupsInput);
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+            .setTitle("Editar grupos")
+            .setView(scrollView)
+            .setPositiveButton("Salvar", null)
+            .setNegativeButton("Cancelar", null)
+            .create();
+
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            List<String> groupNames = AppUtils.readNonEmptyLines(groupsInput.getText().toString());
+            if (groupNames.isEmpty()) {
+                toast("Informe pelo menos um grupo.");
+                return;
+            }
+
+            List<GroupTarget> groups = new ArrayList<>();
+            for (int index = 0; index < groupNames.size(); index++) {
+                String groupName = groupNames.get(index);
+                groups.add(new GroupTarget(AppUtils.groupIdFromName(groupName, index), groupName));
+            }
+
+            Routine updatedRoutine = new Routine(
+                routine.id,
+                routine.name,
+                routine.message,
+                routine.hour,
+                routine.minute,
+                routine.daysOfWeek,
+                routine.deliveryApp,
+                groups,
+                routine.enabled
+            );
+
+            repository.upsertRoutine(updatedRoutine);
+            RoutineScheduler.scheduleAll(getApplicationContext());
+            toast("Grupos atualizados e alarmes reagendados.");
+            refreshUi();
+            dialog.dismiss();
+        }));
+
+        dialog.show();
     }
 
     private void showRoutineEditor(Routine routine) {
@@ -1366,6 +1540,33 @@ public class MainActivity extends ComponentActivity {
             context.startActivity(launchIntent);
         }
 
+        static void openWhatsAppWithMessage(Context context, DeliveryApp app, String message) {
+            Intent sendIntent = new Intent(Intent.ACTION_SEND);
+            sendIntent.setType("text/plain");
+            sendIntent.putExtra(Intent.EXTRA_TEXT, message);
+
+            if (context.getPackageManager().getLaunchIntentForPackage(app.packageName) != null) {
+                sendIntent.setPackage(app.packageName);
+            } else {
+                DeliveryApp fallbackApp = app == DeliveryApp.BUSINESS ? DeliveryApp.WHATSAPP : DeliveryApp.BUSINESS;
+                if (context.getPackageManager().getLaunchIntentForPackage(fallbackApp.packageName) != null) {
+                    sendIntent.setPackage(fallbackApp.packageName);
+                    Toast.makeText(
+                        context,
+                        app.label + " nao esta instalado. Abrindo " + fallbackApp.label + ".",
+                        Toast.LENGTH_LONG
+                    ).show();
+                }
+            }
+
+            try {
+                sendIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                context.startActivity(sendIntent);
+            } catch (Exception exception) {
+                Toast.makeText(context, "Nenhuma versao do WhatsApp foi encontrada neste aparelho.", Toast.LENGTH_LONG).show();
+            }
+        }
+
         static Set<Integer> readIntSet(JSONArray array) throws JSONException {
             Set<Integer> result = new HashSet<>();
             for (int i = 0; i < array.length(); i++) {
@@ -1408,6 +1609,116 @@ public class MainActivity extends ComponentActivity {
                 normalized = "grupo";
             }
             return normalized + "_" + index;
+        }
+    }
+
+    static class UpdateInfo {
+        private static final String LATEST_RELEASE_URL =
+            "https://api.github.com/repos/ccsouza-dev/MenssagemAutomatica/releases/latest";
+
+        final String versionName;
+        final String downloadUrl;
+
+        UpdateInfo(String versionName, String downloadUrl) {
+            this.versionName = versionName;
+            this.downloadUrl = downloadUrl;
+        }
+
+        static UpdateInfo fetchLatest() throws Exception {
+            HttpURLConnection connection = (HttpURLConnection) new URL(LATEST_RELEASE_URL).openConnection();
+            connection.setRequestProperty("Accept", "application/vnd.github+json");
+            connection.setRequestProperty("User-Agent", "MenssagemAutomatica");
+            connection.setConnectTimeout(8000);
+            connection.setReadTimeout(8000);
+
+            int code = connection.getResponseCode();
+            InputStream stream = code >= 200 && code < 300 ? connection.getInputStream() : connection.getErrorStream();
+            if (stream == null) return null;
+
+            String body = readAll(stream);
+            if (code < 200 || code >= 300) {
+                throw new RuntimeException("GitHub API error " + code + ": " + body);
+            }
+
+            JSONObject json = new JSONObject(body);
+            String tag = json.optString("tag_name", null);
+            String version = normalizeVersion(tag);
+            String releaseHtml = json.optString("html_url", null);
+
+            String downloadUrl = releaseHtml;
+            JSONArray assets = json.optJSONArray("assets");
+            if (assets != null) {
+                for (int i = 0; i < assets.length(); i++) {
+                    JSONObject asset = assets.optJSONObject(i);
+                    if (asset == null) continue;
+                    String name = asset.optString("name", "");
+                    if ("app-debug.apk".equalsIgnoreCase(name) || name.toLowerCase(Locale.ROOT).endsWith(".apk")) {
+                        String url = asset.optString("browser_download_url", null);
+                        if (url != null) {
+                            downloadUrl = url;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (downloadUrl == null) {
+                downloadUrl = "https://github.com/ccsouza-dev/MenssagemAutomatica/releases/latest";
+            }
+
+            return new UpdateInfo(version, downloadUrl);
+        }
+
+        static boolean isVersionNewer(String latest, String current) {
+            int[] latestParts = parseVersion(latest);
+            int[] currentParts = parseVersion(current);
+            for (int i = 0; i < 3; i++) {
+                if (latestParts[i] > currentParts[i]) return true;
+                if (latestParts[i] < currentParts[i]) return false;
+            }
+            return false;
+        }
+
+        private static int[] parseVersion(String version) {
+            int[] result = new int[] { 0, 0, 0 };
+            if (version == null) return result;
+            String normalized = normalizeVersion(version);
+            if (normalized == null) return result;
+            String[] parts = normalized.split("\\.");
+            for (int i = 0; i < Math.min(parts.length, 3); i++) {
+                try {
+                    result[i] = Integer.parseInt(parts[i]);
+                } catch (NumberFormatException ignored) {
+                    result[i] = 0;
+                }
+            }
+            return result;
+        }
+
+        private static String normalizeVersion(String raw) {
+            if (raw == null) return null;
+            String trimmed = raw.trim();
+            if (trimmed.startsWith("v") || trimmed.startsWith("V")) {
+                trimmed = trimmed.substring(1);
+            }
+            String cleaned = trimmed.replaceAll("[^0-9.]", ".");
+            cleaned = cleaned.replaceAll("\\.+", ".");
+            cleaned = cleaned.replaceAll("^\\.", "").replaceAll("\\.$", "");
+            if (cleaned.isEmpty()) return null;
+            String[] parts = cleaned.split("\\.");
+            if (parts.length == 1) return parts[0] + ".0.0";
+            if (parts.length == 2) return parts[0] + "." + parts[1] + ".0";
+            return parts[0] + "." + parts[1] + "." + parts[2];
+        }
+
+        private static String readAll(InputStream stream) throws Exception {
+            BufferedReader reader = new BufferedReader(new InputStreamReader(stream));
+            StringBuilder builder = new StringBuilder();
+            String line;
+            while ((line = reader.readLine()) != null) {
+                builder.append(line);
+            }
+            return builder.toString();
         }
     }
 }
