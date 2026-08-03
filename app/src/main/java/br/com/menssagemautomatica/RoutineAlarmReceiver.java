@@ -7,19 +7,22 @@ import android.content.Intent;
 public class RoutineAlarmReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
-        if (!"br.com.menssagemautomatica.TRIGGER".equals(intent.getAction())) return;
-        String routineId = intent.getStringExtra("routine_id");
+        if (!AppConstants.ACTION_TRIGGER.equals(intent.getAction())) return;
+        String routineId = intent.getStringExtra(AppConstants.EXTRA_ROUTINE_ID);
         if (routineId == null) return;
 
-        MainActivity.RoutineRepository repository = MainActivity.RoutineRepository.from(context);
-        MainActivity.Routine routine = repository.routineById(routineId);
+        RoutineRepository repository = RoutineRepository.from(context);
+        Routine routine = repository.routineById(routineId);
         if (routine == null) return;
 
-        MainActivity.RoutineExecution execution =
+        RoutineExecution execution =
             repository.createPendingExecution(routine.id, System.currentTimeMillis());
-        if (execution == null) return;
+        if (execution == null) {
+            RoutineScheduler.scheduleRoutine(context, routine, System.currentTimeMillis() + 60_000L);
+            return;
+        }
 
-        MainActivity.Notifications.showConfirmationNotification(context, routine, execution);
-        MainActivity.RoutineScheduler.scheduleRoutine(context, routine, System.currentTimeMillis() + 60_000L);
+        Notifications.showConfirmationNotification(context, routine, execution);
+        RoutineScheduler.scheduleRoutine(context, routine, System.currentTimeMillis() + 60_000L);
     }
 }

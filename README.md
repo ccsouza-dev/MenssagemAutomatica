@@ -16,7 +16,7 @@ Depois da confirmacao do gerente, ele:
 - copia a mensagem
 - abre o WhatsApp escolhido
 - mostra os grupos cadastrados para acompanhamento
-- registra quais grupos ja foram concluídos
+- registra quais grupos ja foram concluidos
 
 ## Limite importante
 
@@ -25,12 +25,24 @@ Ele foi desenhado para o fluxo assistido que combinamos: confirmar, abrir o What
 
 ## Estrutura principal
 
-- `app/src/main/java/br/com/menssagemautomatica/MainActivity.kt`
-  Contem modelos, repositorio local, agendador, receivers, notificacoes e telas Compose.
+- `app/src/main/java/br/com/menssagemautomatica/MainActivity.java`
+  Tela principal com UI programatica (Views Java).
+- `app/src/main/java/br/com/menssagemautomatica/RoutineRepository.java`
+  Persistencia local em SharedPreferences (rotinas e execucoes).
+- `app/src/main/java/br/com/menssagemautomatica/RoutineScheduler.java`
+  Agendamento de alarmes com AlarmManager.
+- `app/src/main/java/br/com/menssagemautomatica/Notifications.java`
+  Notificacoes de confirmacao para o gerente.
+- `app/src/main/java/br/com/menssagemautomatica/RoutineAlarmReceiver.java`
+  Dispara execucao quando o alarme toca.
+- `app/src/main/java/br/com/menssagemautomatica/BootCompletedReceiver.java`
+  Reagenda alarmes apos reinicio do aparelho.
+- `app/src/main/java/br/com/menssagemautomatica/UpdateInfo.java`
+  Verificacao opcional de novas versoes via GitHub Releases.
 - `app/src/main/AndroidManifest.xml`
   Declara permissoes, activity principal e receivers.
-- `app/build.gradle.kts`
-  Configura o modulo Android com Jetpack Compose.
+- `app/build.gradle`
+  Configura o modulo Android (Java 17, minSdk 26).
 
 ## Como abrir
 
@@ -41,7 +53,9 @@ Ele foi desenhado para o fluxo assistido que combinamos: confirmar, abrir o What
 
 ## Observacoes
 
-- O projeto foi montado manualmente porque este ambiente nao tinha `Java`, `Gradle` nem `Android SDK` disponiveis para compilacao local.
+- O projeto usa **Java** com UI programatica (sem Jetpack Compose).
+- A verificacao de atualizacao e **opcional**: sem internet o app abre normalmente.
+- O app impede execucoes duplicadas da mesma rotina no mesmo dia.
 - A rotina inicial vem seeded como exemplo:
   - segunda a sabado
   - 21:00
@@ -50,7 +64,6 @@ Ele foi desenhado para o fluxo assistido que combinamos: confirmar, abrir o What
 
 ## Proximos passos recomendados
 
-- mover o repositorio para arquivos separados
-- cadastrar grupos e rotinas pela interface
-- solicitar permissoes de forma guiada
+- limitar tamanho do historico de execucoes
+- cadastrar multiplas rotinas pela interface
 - melhorar o fluxo pos-confirmacao para reduzir toques do gerente
